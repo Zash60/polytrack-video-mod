@@ -1,4 +1,4 @@
-# Vídeo Frame a Frame — mod PML v1.0.2
+# Vídeo Frame a Frame — mod PML v1.0.3
 
 Gera vídeo de um replay do PolyTrack **0.6.3** com fps exato (30/60),
 independente da velocidade de renderização do aparelho: o mod congela o
@@ -82,7 +82,13 @@ Cancelar devolve o controle do jogo.
   exatamente `1000/fps` ms por frame de vídeo, então o PCM sai
   sincronizado mesmo gerando mais lento que tempo real, e os
   alto-falantes ficam mudos durante a geração. Trilha AAC no MP4 /
-  Opus no WebM (WebCodecs). Se o bundle não expuser áudio capturável
+  Opus no WebM (WebCodecs); sem AAC nativo (nem todo Android/WebView
+  tem), MP3 embutido (lamejs, LGPL-3.0) no MP4 — nunca PCM/sowt, que
+  o Android recusa (v1.0.2 abria preto 0:00 no celular). O MP4 sai
+  faststart (moov antes do mdat) com chunks de áudio/vídeo
+  intercalados, como o Android exige. O painel mostra diagnóstico
+  (VideoEncoder/AudioEncoder/compartilhar e, no fim, formato/codecs/
+  tamanho) p/ print em caso de erro. Se o bundle não expuser áudio capturável
   ou a captura vier muda, o mod avisa e gera sem trilha. No fallback
   MediaRecorder (sem WebCodecs) o vídeo sai sem áudio.
 - Resolução de saída acima da tela/canvas do jogo é upscale (qualidade
@@ -95,9 +101,9 @@ Cancelar devolve o controle do jogo.
 ## Estrutura
 
 ```
-manifest.json       latest 0.6.3 -> 1.0.2
-1.0.2/main.mod.js   o mod inteiro (sem dependências em runtime)
-1.0.2/version.json
+manifest.json       latest 0.6.3 -> 1.0.3
+1.0.3/main.mod.js   o mod inteiro (sem dependências em runtime; lamejs embutido)
+1.0.3/version.json
 teste.mp4           vídeo de teste gerado headless (trecho 14–17s, 60fps, 540p)
 frame_prova.png     frame do vídeo de teste
 test/               scripts/inputs do teste (não vai p/ o repo do mod)
