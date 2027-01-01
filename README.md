@@ -1,0 +1,90 @@
+# Vídeo Frame a Frame — mod PML v1.0.0
+
+Gera vídeo de um replay do PolyTrack **0.6.3** com fps exato (30/60),
+independente da velocidade de renderização do aparelho: o mod congela o
+relógio do jogo, avança a reprodução (Watch) em passos fixos de
+`1000/fps` ms, captura o canvas a cada passo, desenha o overlay
+(timer congelando no tempo final, input viewer com direção %/ACCEL/
+BRAKE, km/h e delta vs ghost) e codifica com WebCodecs + muxer próprio
+(MP4/H.264 se suportado, senão WebM/VP8/VP9; sem WebCodecs, cai p/
+MediaRecorder e avisa que o fps pode não ser exato).
+
+**Nada é enviado ao leaderboard** (uploads do jogo bloqueados enquanto o
+mod está carregado). **Sem áudio** — a captura é só o canvas do jogo.
+Sem intro/tela final: o vídeo começa no replay e termina ~0,25s depois
+do finish, com o timer congelado no tempo preciso.
+
+## Instalar no PML
+
+Import pela URL base do repositório (quando publicado):
+
+```
+https://cdn.jsdelivr.net/gh/Zash60/polytrack-video-mod@main
+```
+
+## Uso
+
+1. **Abra a pista no jogo** até a tela da leaderboard (o mod injeta os
+   replays como opponents nessa tela; sem isso ele avisa).
+2. Toque no botão **VID** (canto superior esquerdo).
+3. Cole o **replay principal** (BF) e o tempo em segundos (ex.: `20.380`).
+   Sem tempo, o mod mede na física se o sim já tiver sido capturado
+   (abrir a pista/Play uma vez).
+4. Opcional: cole um **segundo replay (ghost, ex.: WR)** + tempo. Os dois
+   entram no Watch (botão *Switch car* do jogo troca a câmera) e o
+   overlay mostra o **delta** do principal vs ghost.
+5. Escolha **fps** (30/60) e **resolução** (360p–1080p) e toque
+   **▶ Gerar vídeo**. Progresso mostra frames e ms/frame. No fim aparece
+   o link de download (`.mp4` ou `.webm`).
+
+Durante a geração o jogo fica "congelado" andando frame a frame — é
+normal demorar mais que o tempo real em aparelho fraco. Não feche a aba.
+Cancelar devolve o controle do jogo.
+
+## Como funciona
+
+- **Relógio virtual**: hooks estruturais (sem token minificado) em
+  `requestAnimationFrame`/`performance.now`/`Date.now` da main thread e
+  um snippet prependido no blob do simulation worker realtime
+  (mensagem interna 998: freeze/advance/resume). O loop do jogo
+  (three.js, `dt` = timestamp do rAF) anda exatamente `1000/fps` ms por
+  frame de vídeo; a física é 1000Hz e o playback do Watch interpola os
+  estados pré-carregados.
+- **Captura**: `drawImage` do canvas `#screen` (só a cena 3D, sem HUD
+  do jogo) síncrono logo após o render, composto em canvas 2D com o
+  overlay. Se vier preto (sem `preserveDrawingBuffer`), o mod liga um
+  modo de compatibilidade e pede p/ recarregar o jogo uma vez.
+- **Overlay medido na física**: um worker próprio não-realtime roda o
+  replay (mesmo protocolo do TAS+BF: Init capturado + CreateCar +
+  StartCar) p/ finish exato, km/h, steering, inputs e trajetória do
+  delta. Se a medição falhar, overlay cai p/ timer + inputs do replay.
+- **Replay na leaderboard**: mesmos mixins do *replayviewer*
+  (`registerFuncMixin("nl")` + `registerClassMixin("wf.prototype",
+  "getRecordings")`). ⚠️ Os tokens e nomes minificados são do **bundle
+  web 0.6.3**; se o bundle do Android minificar diferente, o registro
+  do mixin falha, o mod captura o erro (jogo não quebra) e o painel
+  mostra o problema — nessa plataforma a geração fica indisponível até
+  ajustar os tokens. O resto (relógio, captura, encoder) é estrutural.
+- Não usar junto com o speed do TAS+BF durante a geração (os dois
+  mexem no relógio do worker).
+
+## Limitações
+
+- Sem áudio.
+- Resolução de saída acima da tela/canvas do jogo é upscale (qualidade
+  limitada pelo canvas; em celular, 720p costuma ser o ponto ideal).
+- Ghost: os dois carros aparecem no Watch e a câmera segue um deles
+  (troca no *Switch car*); o delta do overlay é calculado das
+  trajetórias na física, independente da câmera.
+- Só PolyTrack 0.6.3.
+
+## Estrutura
+
+```
+manifest.json       latest 0.6.3 -> 1.0.0
+1.0.0/main.mod.js   o mod inteiro (sem dependências em runtime)
+1.0.0/version.json
+teste.mp4           vídeo de teste gerado headless (trecho 14–17s, 60fps, 540p)
+frame_prova.png     frame do vídeo de teste
+test/               scripts/inputs do teste (não vai p/ o repo do mod)
+```
