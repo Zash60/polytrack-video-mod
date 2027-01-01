@@ -10,7 +10,7 @@ BRAKE, km/h e delta vs ghost) e codifica com WebCodecs + muxer próprio
 MediaRecorder e avisa que o fps pode não ser exato).
 
 **Nada é enviado ao leaderboard** (uploads do jogo bloqueados enquanto o
-mod está carregado). **Sem áudio** — a captura é só o canvas do jogo.
+mod está carregado). **Com áudio real do jogo** (engine, skid, colisão…), sincronizado frame a frame.
 Sem intro/tela final: o vídeo começa no replay e termina ~0,25s depois
 do finish, com o timer congelado no tempo preciso.
 
@@ -70,7 +70,14 @@ Cancelar devolve o controle do jogo.
 
 ## Limitações
 
-- Sem áudio.
+- Áudio: tap no `AudioContext` do jogo (master reroteado p/ um
+  `AudioWorklet`); na geração o contexto fica suspenso e é liberado
+  exatamente `1000/fps` ms por frame de vídeo, então o PCM sai
+  sincronizado mesmo gerando mais lento que tempo real, e os
+  alto-falantes ficam mudos durante a geração. Trilha AAC no MP4 /
+  Opus no WebM (WebCodecs). Se o bundle não expuser áudio capturável
+  ou a captura vier muda, o mod avisa e gera sem trilha. No fallback
+  MediaRecorder (sem WebCodecs) o vídeo sai sem áudio.
 - Resolução de saída acima da tela/canvas do jogo é upscale (qualidade
   limitada pelo canvas; em celular, 720p costuma ser o ponto ideal).
 - Ghost: os dois carros aparecem no Watch e a câmera segue um deles
