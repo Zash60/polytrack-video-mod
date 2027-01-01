@@ -1,4 +1,4 @@
-# Vídeo Frame a Frame — mod PML v1.0.4
+# Vídeo Frame a Frame — mod PML v1.0.5
 
 Gera vídeo de um replay do PolyTrack **0.6.3** com fps exato (30/60),
 independente da velocidade de renderização do aparelho: o mod congela o
@@ -10,7 +10,7 @@ BRAKE, km/h e delta vs ghost) e codifica com WebCodecs + muxer próprio
 MediaRecorder e avisa que o fps pode não ser exato).
 
 **Nada é enviado ao leaderboard** (uploads do jogo bloqueados enquanto o
-mod está carregado). **Com áudio real do jogo** (engine, skid, colisão…), sincronizado frame a frame.
+mod está carregado). **Com áudio real do jogo** (engine, skid, colisão…), sincronizado frame a frame e **normalizado** (compressor + ganho adaptativo + limiter: mean ~-18dB, pico ~-1dB; v1.0.5 — antes saía muito baixo, mean -38,6dB no celular).
 Sem intro/tela final: o vídeo começa no replay e termina ~0,25s depois
 do finish, com o timer congelado no tempo preciso.
 
