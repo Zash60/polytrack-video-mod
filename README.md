@@ -1,4 +1,4 @@
-# Vídeo Frame a Frame — mod PML v1.0.1
+# Vídeo Frame a Frame — mod PML v1.0.2
 
 Gera vídeo de um replay do PolyTrack **0.6.3** com fps exato (30/60),
 independente da velocidade de renderização do aparelho: o mod congela o
@@ -34,8 +34,15 @@ https://cdn.jsdelivr.net/gh/Zash60/polytrack-video-mod@main
    entram no Watch (botão *Switch car* do jogo troca a câmera) e o
    overlay mostra o **delta** do principal vs ghost.
 5. Escolha **fps** (30/60) e **resolução** (360p–1080p) e toque
-   **▶ Gerar vídeo**. Progresso mostra frames e ms/frame. No fim aparece
-   o link de download (`.mp4` ou `.webm`).
+   **▶ Gerar vídeo**. Progresso mostra frames e ms/frame.
+6. No fim, toque **⬇ Salvar / Compartilhar vídeo** e escolha onde salvar
+   (Arquivos, Galeria, WhatsApp…). No celular o download de blob do
+   WebView não funciona (v1.0.1: clicar e nada acontecer), então o mod
+   usa o share sheet do Android; fallbacks no painel: **Abrir vídeo**
+   (nova aba/player) e **Baixar direto** (`<a download>`, desktop/web).
+   O painel mostra tamanho do arquivo e o resultado de cada tentativa;
+   o vídeo fica em memória (botões não somem ao fechar/reabrir o painel)
+   até gerar outro.
 
 Durante a geração o jogo fica "congelado" andando frame a frame — é
 normal demorar mais que o tempo real em aparelho fraco. Não feche a aba.
@@ -88,9 +95,9 @@ Cancelar devolve o controle do jogo.
 ## Estrutura
 
 ```
-manifest.json       latest 0.6.3 -> 1.0.1
-1.0.1/main.mod.js   o mod inteiro (sem dependências em runtime)
-1.0.1/version.json
+manifest.json       latest 0.6.3 -> 1.0.2
+1.0.2/main.mod.js   o mod inteiro (sem dependências em runtime)
+1.0.2/version.json
 teste.mp4           vídeo de teste gerado headless (trecho 14–17s, 60fps, 540p)
 frame_prova.png     frame do vídeo de teste
 test/               scripts/inputs do teste (não vai p/ o repo do mod)
