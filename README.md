@@ -1,4 +1,4 @@
-# Vídeo Frame a Frame — mod PML v1.0.0
+# Vídeo Frame a Frame — mod PML v1.0.1
 
 Gera vídeo de um replay do PolyTrack **0.6.3** com fps exato (30/60),
 independente da velocidade de renderização do aparelho: o mod congela o
@@ -58,13 +58,13 @@ Cancelar devolve o controle do jogo.
   replay (mesmo protocolo do TAS+BF: Init capturado + CreateCar +
   StartCar) p/ finish exato, km/h, steering, inputs e trajetória do
   delta. Se a medição falhar, overlay cai p/ timer + inputs do replay.
-- **Replay na leaderboard**: mesmos mixins do *replayviewer*
-  (`registerFuncMixin("nl")` + `registerClassMixin("wf.prototype",
-  "getRecordings")`). ⚠️ Os tokens e nomes minificados são do **bundle
-  web 0.6.3**; se o bundle do Android minificar diferente, o registro
-  do mixin falha, o mod captura o erro (jogo não quebra) e o painel
-  mostra o problema — nessa plataforma a geração fica indisponível até
-  ajustar os tokens. O resto (relógio, captura, encoder) é estrutural.
+- **Replay na leaderboard**: mixins em `nl` (tela da leaderboard) e
+  `wf.prototype.getRecordings`, **sem token textual fixo** (v1.0.1): o
+  mod lê a assinatura real da função no bundle carregado e injeta no
+  início do corpo, então funciona no bundle web e no Android (que
+  formata/renomeia parâmetros diferente — o token literal da v1.0.0
+  falhava no celular). Variáveis injetadas têm prefixo `__vm` p/ não
+  colidir com o *replayviewer* se os dois mods estiverem juntos.
 - Não usar junto com o speed do TAS+BF durante a geração (os dois
   mexem no relógio do worker).
 
@@ -88,9 +88,9 @@ Cancelar devolve o controle do jogo.
 ## Estrutura
 
 ```
-manifest.json       latest 0.6.3 -> 1.0.0
-1.0.0/main.mod.js   o mod inteiro (sem dependências em runtime)
-1.0.0/version.json
+manifest.json       latest 0.6.3 -> 1.0.1
+1.0.1/main.mod.js   o mod inteiro (sem dependências em runtime)
+1.0.1/version.json
 teste.mp4           vídeo de teste gerado headless (trecho 14–17s, 60fps, 540p)
 frame_prova.png     frame do vídeo de teste
 test/               scripts/inputs do teste (não vai p/ o repo do mod)
