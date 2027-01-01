@@ -1,4 +1,4 @@
-# Vídeo Frame a Frame — mod PML v1.0.3
+# Vídeo Frame a Frame — mod PML v1.0.4
 
 Gera vídeo de um replay do PolyTrack **0.6.3** com fps exato (30/60),
 independente da velocidade de renderização do aparelho: o mod congela o
@@ -35,14 +35,15 @@ https://cdn.jsdelivr.net/gh/Zash60/polytrack-video-mod@main
    overlay mostra o **delta** do principal vs ghost.
 5. Escolha **fps** (30/60) e **resolução** (360p–1080p) e toque
    **▶ Gerar vídeo**. Progresso mostra frames e ms/frame.
-6. No fim, toque **⬇ Salvar / Compartilhar vídeo** e escolha onde salvar
-   (Arquivos, Galeria, WhatsApp…). No celular o download de blob do
-   WebView não funciona (v1.0.1: clicar e nada acontecer), então o mod
-   usa o share sheet do Android; fallbacks no painel: **Abrir vídeo**
-   (nova aba/player) e **Baixar direto** (`<a download>`, desktop/web).
-   O painel mostra tamanho do arquivo e o resultado de cada tentativa;
-   o vídeo fica em memória (botões não somem ao fechar/reabrir o painel)
-   até gerar outro.
+6. No fim, salve o vídeo. O botão principal depende do aparelho:
+   **Salvar / Compartilhar** (share sheet) se houver; senão **Salvar
+   vídeo no aparelho** se o plugin Filesystem do Capacitor existir;
+   senão **⬆ Enviar e pegar link** — no PML Android compartilhar
+   arquivo e download de blob não funcionam, então o vídeo sobe (só
+   quando você toca) p/ tmpfiles.org, link não listado que apaga em
+   48h; copie o link, abra no Chrome e baixe. Fallbacks: **Abrir
+   vídeo** e **Baixar direto**. O vídeo fica em memória até gerar
+   outro — se fechar o jogo, some e precisa gerar de novo.
 
 Durante a geração o jogo fica "congelado" andando frame a frame — é
 normal demorar mais que o tempo real em aparelho fraco. Não feche a aba.
