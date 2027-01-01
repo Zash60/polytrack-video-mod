@@ -1,4 +1,4 @@
-# Vídeo Frame a Frame — mod PML v1.0.7
+# Vídeo Frame a Frame — mod PML v1.0.8
 
 Gera vídeo de um replay do PolyTrack **0.6.3** com fps exato (30/60),
 independente da velocidade de renderização do aparelho: o mod congela o
@@ -10,7 +10,7 @@ BRAKE, km/h e delta vs ghost) e codifica com WebCodecs + muxer próprio
 MediaRecorder e avisa que o fps pode não ser exato).
 
 **Nada é enviado ao leaderboard** (uploads do jogo bloqueados enquanto o
-mod está carregado). **Com áudio real do jogo** (engine, skid, colisão…), sincronizado em rajadas de 6 frames com pacing real, **remapeado p/ linha do tempo do vídeo** (WSOLA preservando o pitch; v1.0.7 — se compor frame demorava mais que o pacing, o áudio esticava e atrasava) e **normalizado** sem compressor (ganho p/ mean ~-20dB + limiter teto -1,9dB). Buracos de captura são reparados e o painel mostra cobertura %, fator de sync das rajadas e buracos reparados.
+mod está carregado). **Com áudio real do jogo (engine, skid, colisão…), gravado em **passada separada em tempo real** (two-pass v1.0.8: replay toca 1x com tap contínuo no AudioContext, ancorado no timer do Watch com taxa de playback medida; depois o vídeo gera frame a frame silencioso e muxa). WebAudio não pode ser frame-steppado (ccapture.js) e suspend/resume no Android descarta áudio — por isso duas passadas. Normalizado sem compressor (ganho p/ mean ~-20dB + limiter teto -1,9dB). Painel mostra âncora, offset, taxa, cobertura % e buracos reparados.
 Sem intro/tela final: o vídeo começa no replay e termina ~0,25s depois
 do finish, com o timer congelado no tempo preciso.
 
