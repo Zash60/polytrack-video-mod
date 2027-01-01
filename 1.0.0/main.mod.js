@@ -9,7 +9,9 @@
  * Replay principal + ghost opcional entram como "opponents" na
  * leaderboard (mesmos mixins do replayviewer, bundle web 0.6.3).
  * NUNCA envia nada ao leaderboard (uploads bloqueados abaixo).
- * Sem áudio (captura é só canvas).
+ * Áudio real do jogo: tap no AudioContext (master reroteado), contexto
+ * suspenso e liberado 1 passo de frame por vez p/ sync exato; trilha
+ * AAC (MP4) ou Opus (WebM) via WebCodecs + muxer próprio.
  */
 import { PolyMod, MixinType } from "https://cdn.polymodloader.com/pml/PolyModLoader/0.6.3/PolyTypes.js";
 
@@ -107,7 +109,7 @@ function deltaAt(mainPos, ghostPos, tMs) {
 }
 
 // ---------- muxer MP4 mínimo (1 trilha de vídeo, fps constante) ----------
-function muxMp4(samples, width, height, fps, avcC) {
+function muxMp4(samples, width, height, fps, avcC, audio) {
   // samples: [{data:Uint8Array, ptsUs, key}] em ordem de decode
   const timescale = fps * 1000, delta = 1000;
   const durUnits = samples.length * delta;
@@ -128,10 +130,14 @@ function muxMp4(samples, width, height, fps, avcC) {
   const ftyp = box("ftyp", str("isom"), u32(512), str("isom"), str("iso2"), str("avc1"), str("mp41"));
   const mdatHeader = 8;
   const firstSampleOffset = ftyp.length + mdatHeader;
-  const mdat = box("mdat", concatBytes(samples.map((s) => s.data)));
+  const videoBytes = samples.reduce((n, x) => n + x.data.length, 0);
+  const mdat = box("mdat", concatBytes([
+    ...samples.map((x) => x.data),
+    ...(audio ? audio.samples.map((x) => x.data) : []),
+  ]));
   const mvhd = full("mvhd", 0, 0, u32(0), u32(0), u32(1000), u32(durMs),
     u32(0x00010000), u16(0x0100), u16(0), u32(0), u32(0),
-    ...matrix.map(u32), u32(0), u32(0), u32(0), u32(0), u32(0), u32(0), u32(2));
+    ...matrix.map(u32), u32(0), u32(0), u32(0), u32(0), u32(0), u32(0), u32(audio ? 3 : 2));
   const tkhd = full("tkhd", 0, 7, u32(0), u32(0), u32(1), u32(0), u32(durMs),
     u32(0), u32(0), u16(0), u16(0), u16(0), u16(0), ...matrix.map(u32),
     u32(width << 16), u32(height << 16));
@@ -168,7 +174,44 @@ function muxMp4(samples, width, height, fps, avcC) {
   const minf = box("minf", vmhd, dinf, stbl);
   const mdia = box("mdia", mdhd, hdlr, minf);
   const trak = box("trak", tkhd, mdia);
-  const moov = box("moov", mvhd, trak);
+  let aTrak = null;
+  if (audio && audio.samples.length) {
+    const sr = audio.sampleRate, ch = audio.channels;
+    const aDurMs = Math.round(audio.totalSamples * 1000 / sr);
+    const descLen = (n) => { const o = []; let x = n; do { o.unshift(x & 127); x >>= 7; } while (x); for (let i = 0; i < o.length - 1; i++) o[i] |= 128; return o; };
+    const descr = (tag, body) => u8([tag, ...descLen(body.length), ...body]);
+    const asc = [...audio.description];
+    const esdsBody = [
+      ...descr(3, [0, 2, 0,
+        ...descr(4, [0x40, 0x15, 0, 0, 0, ...u32(128000), ...u32(128000),
+          ...descr(5, asc)]),
+        ...descr(6, [2])]),
+    ];
+    const esds = full("esds", 0, 0, u8(esdsBody));
+    const mp4a = audio.codec === "sowt"
+      ? box("sowt",
+          u8([0, 0, 0, 0, 0, 0, 0, 1]), u8(new Array(8).fill(0)),
+          u16(ch), u16(16), u16(0), u16(0), u32(sr << 16))
+      : box("mp4a",
+          u8([0, 0, 0, 0, 0, 0, 0, 1]), u8(new Array(8).fill(0)),
+          u16(ch), u16(16), u16(0), u16(0), u32(sr << 16), esds);
+    const aStsd = full("stsd", 0, 0, u32(1), mp4a);
+    const aStts = full("stts", 0, 0, u32(1), u32(audio.samples.length), u32(audio.frameSamples));
+    const aStsc = full("stsc", 0, 0, u32(1), u32(1), u32(audio.samples.length), u32(1));
+    const aStsz = full("stsz", 0, 0, u32(0), u32(audio.samples.length),
+      ...audio.samples.map((x) => u32(x.data.length)));
+    const aStco = full("stco", 0, 0, u32(1), u32(firstSampleOffset + videoBytes));
+    const aStbl = box("stbl", aStsd, aStts, aStsc, aStsz, aStco);
+    const aMinf = box("minf", full("smhd", 0, 0, u16(0), u16(0)), dinf, aStbl);
+    const aMdia = box("mdia",
+      full("mdhd", 0, 0, u32(0), u32(0), u32(sr), u32(audio.totalSamples), u16(0x55c4), u16(0)),
+      full("hdlr", 0, 0, u32(0), str("soun"), u32(0), u32(0), u32(0), str("SoundHandler\0")),
+      aMinf);
+    const aTkhd = full("tkhd", 0, 7, u32(0), u32(0), u32(2), u32(0), u32(aDurMs),
+      u32(0), u32(0), u16(0), u16(1), u16(0x0100), u16(0), ...matrix.map(u32), u32(0), u32(0));
+    aTrak = box("trak", aTkhd, aMdia);
+  }
+  const moov = box("moov", mvhd, trak, ...(aTrak ? [aTrak] : []));
   return concatBytes([ftyp, mdat, moov]);
 }
 function concatBytes(parts) {
@@ -179,7 +222,7 @@ function concatBytes(parts) {
 }
 
 // ---------- muxer WebM mínimo (VP8/VP9, fps constante) ----------
-function muxWebm(samples, width, height, fps, codecId, codecPrivate) {
+function muxWebm(samples, width, height, fps, codecId, codecPrivate, audio) {
   const enc = new TextEncoder();
   const vint = (v, len) => { // tamanho EBML (sem overflow bitwise)
     if (len == null) { len = 1; while (v >= Math.pow(2, 7 * len) - 1) len++; }
@@ -222,7 +265,19 @@ function muxWebm(samples, width, height, fps, codecId, codecPrivate) {
     uintEl("23E383", Math.round(1e9 / fps)),
     video,
   ]));
-  const tracks = el("1654AE6B", trackEntry);
+  let audioEntry = null;
+  if (audio && audio.samples.length) {
+    const audioEl = el("E1", concatBytes([
+      float64El("B5", audio.sampleRate), uintEl("9F", audio.channels),
+    ]));
+    audioEntry = el("AE", concatBytes([
+      uintEl("D7", 2), uintEl("73C5", 2), uintEl("83", 2), uintEl("B9", 1), uintEl("88", 1),
+      strEl("86", audio.codecId),
+      ...(audio.description && audio.description.length ? [el("63A2", audio.description)] : []),
+      audioEl,
+    ]));
+  }
+  const tracks = el("1654AE6B", concatBytes([trackEntry, ...(audioEntry ? [audioEntry] : [])]));
   const clusters = [];
   let clusterStart = 0, blocks = [];
   const flushCluster = () => {
@@ -230,12 +285,16 @@ function muxWebm(samples, width, height, fps, codecId, codecPrivate) {
     clusters.push(el("1F43B675", concatBytes([uintEl("E7", clusterStart), ...blocks])));
     blocks = [];
   };
-  for (const s of samples) {
-    const tMs = Math.round(s.ptsUs / 1000);
+  const allBlocks = samples.map((s) => ({ tMs: Math.round(s.ptsUs / 1000), track: 0x81, key: s.key, data: s.data }));
+  if (audio) for (const s of audio.samples)
+    allBlocks.push({ tMs: Math.round(s.ptsUs / 1000), track: 0x82, key: true, data: s.data });
+  allBlocks.sort((a, b) => a.tMs - b.tMs || a.track - b.track);
+  for (const s of allBlocks) {
+    const tMs = s.tMs;
     if (tMs - clusterStart >= 4000 && blocks.length) { flushCluster(); clusterStart = tMs; }
     if (!blocks.length) clusterStart = tMs;
     const rel = tMs - clusterStart;
-    const head = new Uint8Array([0x81, (rel >> 8) & 255, rel & 255, s.key ? 0x80 : 0x00]);
+    const head = new Uint8Array([s.track, (rel >> 8) & 255, rel & 255, s.key ? 0x80 : 0x00]);
     blocks.push(el("A3", concatBytes([head, s.data])));
   }
   flushCluster();
@@ -457,7 +516,7 @@ function evalReplay(pml, code, targetFrames) {
       if (err) reject(err);
       else resolve({ finish, speed, steer, ctrl, pos, maxSteer });
     };
-    const timer = realSetTimeout(() => finish_(new Error("medição na física demorou demais")), 180000);
+    const timer = realSetTimeout(() => finish_(new Error("medição na física demorou demais")), 60000);
     w.addEventListener("message", (e) => {
       const m = e.data;
       if (!m || m.messageType !== 10 || !m.carStateBuffers) return;
@@ -487,6 +546,253 @@ function evalReplay(pml, code, targetFrames) {
     });
     w.postMessage({ messageType: 5, carId, targetSimulationTimeFrames: targetFrames });
   });
+}
+
+
+// ---- áudio real do jogo: tap no AudioContext ----
+// O jogo usa WebAudio (engine/skid/collision/...). Interceptamos a
+// criação do AudioContext e todo connect() p/ ctx.destination é
+// reroteado p/ um master nosso: master -> muteGain -> destination
+// (audível normal) e master -> AudioWorklet tap (captura PCM).
+// Na geração o contexto fica SUSPENSO e só é liberado 1 passo de
+// frame (1000/fps ms) por frame de vídeo, depois dos parâmetros de
+// áudio daquele frame já atualizados pelo rAF virtual: o PCM sai
+// sincronizado com o vídeo mesmo gerando mais lento que tempo real,
+// e o muteGain silencia os alto-falantes durante a geração.
+const audioTap = { ctxs: [], perCtx: new Map(), internal: new WeakSet(),
+  capturing: false, chunks: [], ctx: null, startFrame: 0 };
+const WORKLET_SRC = "class VidTap extends AudioWorkletProcessor{" +
+  "process(inputs){const inp=inputs[0];if(inp&&inp.length){" +
+  "const l=inp[0].slice();const r=(inp[1]||inp[0]).slice();" +
+  "this.port.postMessage({frame:currentFrame,l,r},[l.buffer,r.buffer]);}return true;}}" +
+  "registerProcessor('vidmod-tap',VidTap);";
+function ensureAudioMaster(ctx) {
+  let rec = audioTap.perCtx.get(ctx);
+  if (rec) return rec;
+  rec = { ctx, ready: false, error: null };
+  audioTap.perCtx.set(ctx, rec);
+  try {
+    const master = ctx.createGain();
+    const mute = ctx.createGain();
+    audioTap.internal.add(master); audioTap.internal.add(mute);
+    const origConnect = AudioNode.prototype.connect;
+    origConnect.call(master, mute);
+    origConnect.call(mute, ctx.destination);
+    rec.master = master; rec.mute = mute;
+    if (!ctx.audioWorklet) throw new Error("sem AudioWorklet");
+    const url = URL.createObjectURL(new Blob([WORKLET_SRC], { type: "text/javascript" }));
+    ctx.audioWorklet.addModule(url).then(() => {
+      const node = new AudioWorkletNode(ctx, "vidmod-tap",
+        { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2] });
+      const sink = ctx.createGain(); sink.gain.value = 0;
+      audioTap.internal.add(node); audioTap.internal.add(sink);
+      node.port.onmessage = (e) => {
+        if (audioTap.capturing && audioTap.ctx === ctx) audioTap.chunks.push(e.data);
+      };
+      origConnect.call(master, node);
+      origConnect.call(node, sink);
+      origConnect.call(sink, ctx.destination);
+      rec.worklet = node; rec.ready = true;
+    }).catch((e) => { console.warn("vidmod audio worklet, fallback", e);
+      scriptProcessorTap(ctx, rec, e); });
+  } catch (e) {
+    scriptProcessorTap(ctx, rec, e);
+  }
+  return rec;
+}
+function scriptProcessorTap(ctx, rec, cause) {
+    // fallback sem AudioWorklet (contexto não-seguro/WebView antiga):
+    // ScriptProcessorNode como tap (quantum maior, sync por playbackTime)
+    try {
+      if (!rec.master) throw e;
+      const sp = ctx.createScriptProcessor(1024, 2, 2);
+      const sink = ctx.createGain(); sink.gain.value = 0;
+      audioTap.internal.add(sp); audioTap.internal.add(sink);
+      sp.onaudioprocess = (ev) => {
+        if (!(audioTap.capturing && audioTap.ctx === ctx)) return;
+        const inp = ev.inputBuffer;
+        audioTap.chunks.push({
+          frame: Math.round(ev.playbackTime * ctx.sampleRate) - inp.length,
+          l: inp.getChannelData(0).slice(),
+          r: inp.numberOfChannels > 1 ? inp.getChannelData(1).slice()
+                                     : inp.getChannelData(0).slice(),
+        });
+      };
+      const origConnect = AudioNode.prototype.connect;
+      origConnect.call(rec.master, sp);
+      origConnect.call(sp, sink);
+      origConnect.call(sink, ctx.destination);
+      rec.worklet = sp; rec.ready = true; rec.fallback = "scriptprocessor";
+    } catch (e2) { rec.error = e2; console.warn("vidmod audio master", e2); }
+}
+function installAudioTap() {
+  if (window.__vidmodAudio) return;
+  window.__vidmodAudio = true;
+  const OrigAC = window.AudioContext || window.webkitAudioContext;
+  if (!OrigAC) return;
+  function WrappedAC(...args) {
+    const ctx = new OrigAC(...args);
+    audioTap.ctxs.push(ctx);
+    ensureAudioMaster(ctx);
+    return ctx;
+  }
+  WrappedAC.prototype = OrigAC.prototype;
+  try { window.AudioContext = WrappedAC; } catch (e) {}
+  try { if (window.webkitAudioContext) window.webkitAudioContext = WrappedAC; } catch (e) {}
+  const origConnect = AudioNode.prototype.connect;
+  AudioNode.prototype.connect = function (dest, ...rest) {
+    try {
+      if (dest && dest.context && !audioTap.ctxs.includes(dest.context))
+        audioTap.ctxs.push(dest.context);
+      if (dest && dest.context && dest === dest.context.destination &&
+          !audioTap.internal.has(this)) {
+        const rec = ensureAudioMaster(dest.context);
+        if (rec.master) { origConnect.call(this, rec.master, ...rest); return dest; }
+      }
+    } catch (e) { /* cai p/ connect normal */ }
+    return origConnect.call(this, dest, ...rest);
+  };
+}
+// prepara captura: escolhe contexto com tap pronto, silencia saída,
+// suspende e marca o frame inicial. null = sem áudio capturável.
+const withTimeout = (promise, ms) => Promise.race([
+  promise, sleepReal(ms).then(() => { throw new Error("timeout"); })]);
+async function startAudioCapture() {
+  const ctx = audioTap.ctxs.find((c) => c.state !== "closed" &&
+    audioTap.perCtx.get(c)?.ready);
+  if (!ctx) return null;
+  const rec = audioTap.perCtx.get(ctx);
+  try {
+    await withTimeout(ctx.resume(), 1500);
+    rec.mute.gain.value = 0;
+    audioTap.chunks = [];
+    audioTap.ctx = ctx;
+    audioTap.capturing = true;
+    await withTimeout(ctx.suspend(), 1500);
+    audioTap.startFrame = Math.round(ctx.currentTime * ctx.sampleRate);
+    return rec;
+  } catch (e) {
+    console.warn("vidmod startAudioCapture", e);
+    audioTap.capturing = false;
+    try { rec.mute.gain.value = 1; } catch (e2) {}
+    return null;
+  }
+}
+async function audioStep(frameMs, targetFrameAbs) {
+  const ctx = audioTap.ctx;
+  if (!ctx) return;
+  try {
+    await withTimeout(ctx.resume(), 500);
+    // mira o sample absoluto do fim deste frame: overshoot de um passo
+    // é compensado no seguinte, sem drift acumulado no vídeo todo
+    const target = targetFrameAbs != null
+      ? targetFrameAbs
+      : Math.round(ctx.currentTime * ctx.sampleRate) + frameMs * ctx.sampleRate / 1000;
+    while (ctx.currentTime * ctx.sampleRate < target) await sleepReal(1);
+    await withTimeout(ctx.suspend(), 500);
+  } catch (e) { /* segue sem travar a geração */ }
+}
+function stopAudioCapture(totalMs) {
+  const ctx = audioTap.ctx;
+  audioTap.capturing = false;
+  if (!ctx) return null;
+  const rec = audioTap.perCtx.get(ctx);
+  try { if (rec) rec.mute.gain.value = 1; } catch (e) {}
+  ctx.resume().catch(() => {});
+  const sr = ctx.sampleRate;
+  const total = Math.max(0, Math.round(totalMs * sr / 1000));
+  const pcmL = new Float32Array(total), pcmR = new Float32Array(total);
+  let peak = 0, placed = 0;
+  for (const ch of audioTap.chunks) {
+    const off = ch.frame - audioTap.startFrame;
+    for (let i = 0; i < ch.l.length; i++) {
+      const j = off + i;
+      if (j < 0 || j >= total) continue;
+      pcmL[j] = ch.l[i]; pcmR[j] = ch.r[i];
+      const a = Math.abs(ch.l[i]); if (a > peak) peak = a;
+      placed++;
+    }
+  }
+  audioTap.chunks = [];
+  audioTap.ctx = null;
+  return { pcmL, pcmR, sampleRate: sr, channels: 2, totalSamples: total, peak, placed };
+}
+// codifica PCM -> AAC (mp4) ou Opus (webm) via WebCodecs
+async function encodeAudio(pcm, kind) {
+  if (!pcm) return null;
+  const pcmFallback = () => {
+    // sem WebCodecs de áudio (ou codec recusado): trilha PCM
+    // int16 intercalado (sowt no MP4, A_PCM/INT/LIT no WebM)
+    const frameSamples = 1024, samples = [];
+    for (let off = 0; off < pcm.totalSamples; off += frameSamples) {
+      const n = Math.min(frameSamples, pcm.totalSamples - off);
+      const data = new Uint8Array(n * 4);
+      const dv = new DataView(data.buffer);
+      for (let i = 0; i < n; i++) {
+        const l = Math.max(-1, Math.min(1, pcm.pcmL[off + i]));
+        const r = Math.max(-1, Math.min(1, pcm.pcmR[off + i]));
+        dv.setInt16(i * 4, Math.round(l * 32767), true);
+        dv.setInt16(i * 4 + 2, Math.round(r * 32767), true);
+      }
+      samples.push({ data, ptsUs: Math.round(off * 1e6 / pcm.sampleRate) });
+    }
+    return { samples, description: new Uint8Array(0),
+      sampleRate: pcm.sampleRate, channels: 2,
+      totalSamples: pcm.totalSamples, frameSamples,
+      codecId: kind === "webm" ? "A_PCM/INT/LIT" : null,
+      codec: kind === "mp4" ? "sowt" : "pcm" };
+  };
+  if (typeof AudioEncoder === "undefined" || typeof AudioData === "undefined")
+    return pcmFallback();
+  const tries = kind === "mp4"
+    ? [{ codec: "mp4a.40.2", extra: { aac: { format: "aac" } } }]
+    : [{ codec: "opus", codecId: "A_OPUS", extra: {} }];
+  for (const t of tries) {
+    const cfg = { codec: t.codec, sampleRate: pcm.sampleRate,
+      numberOfChannels: 2, bitrate: 128000, ...t.extra };
+    try {
+      const sup = await AudioEncoder.isConfigSupported(cfg);
+      if (!sup.supported) continue;
+      const samples = [];
+      let description = null, encError = null;
+      const enc = new AudioEncoder({
+        output: (chunk, meta) => {
+          const data = new Uint8Array(chunk.byteLength);
+          chunk.copyTo(data);
+          samples.push({ data, ptsUs: chunk.timestamp });
+          const desc = meta?.decoderConfig?.description;
+          if (desc && !description)
+            description = desc instanceof Uint8Array ? desc : new Uint8Array(desc);
+        },
+        error: (e) => { encError = e; },
+      });
+      enc.configure(sup.config || cfg);
+      const frameSamples = 1024;
+      for (let off = 0; off < pcm.totalSamples; off += frameSamples) {
+        const n = Math.min(frameSamples, pcm.totalSamples - off);
+        const data = new Float32Array(n * 2);
+        data.set(pcm.pcmL.subarray(off, off + n), 0);
+        data.set(pcm.pcmR.subarray(off, off + n), n);
+        const ad = new AudioData({
+          format: "f32-planar", sampleRate: pcm.sampleRate,
+          numberOfFrames: n, numberOfChannels: 2,
+          timestamp: Math.round(off * 1e6 / pcm.sampleRate), data,
+        });
+        enc.encode(ad);
+        ad.close();
+        while (enc.encodeQueueSize > 16) await sleepReal(2);
+      }
+      await enc.flush();
+      enc.close();
+      if (encError || !samples.length) continue;
+      samples.sort((a, b) => a.ptsUs - b.ptsUs);
+      return { samples, description: description || new Uint8Array(0),
+        sampleRate: pcm.sampleRate, channels: 2,
+        totalSamples: pcm.totalSamples, frameSamples,
+        codecId: t.codecId || null, codec: t.codec };
+    } catch (e) { console.warn("vidmod encodeAudio", t.codec, e); }
+  }
+  return pcmFallback();
 }
 
 // ---- encoder: WebCodecs + muxer próprio; fallback MediaRecorder ----
@@ -535,14 +841,16 @@ async function makeEncoder(width, height, fps) {
               enc.encode(frame, { keyFrame });
               frame.close();
             },
-            async finish() {
+            async finish(audio) {
               await enc.flush();
               enc.close();
               if (encError) throw encError;
               samples.sort((a, b) => 0); // mantém ordem de decode
               const bytes = t.kind === "mp4"
-                ? muxMp4(samples, width, height, fps, description || new Uint8Array(0))
-                : muxWebm(samples, width, height, fps, t.codecId, description);
+                ? muxMp4(samples, width, height, fps, description || new Uint8Array(0),
+                    audio && (audio.codec === "mp4a.40.2" || audio.codec === "sowt") ? audio : null)
+                : muxWebm(samples, width, height, fps, t.codecId, description,
+                    audio && (audio.codec === "opus" || audio.codec === "pcm") ? audio : null);
               return new Blob([bytes], { type: t.kind === "mp4" ? "video/mp4" : "video/webm" });
             },
           };
@@ -692,6 +1000,7 @@ class VidMod extends PolyMod {
     try { blockLeaderboardUploads(); } catch (e) { console.warn("vidmod block", e); }
     try { installClock(); } catch (e) { console.warn("vidmod clock", e); }
     try { hookWorkers(); } catch (e) { console.warn("vidmod worker hook", e); }
+    try { installAudioTap(); } catch (e) { console.warn("vidmod audio tap", e); }
     this.registerMixins(pml);
     const style = document.createElement("style");
     style.textContent = CSS;
@@ -795,7 +1104,7 @@ class VidMod extends PolyMod {
       <div class="muted">Abra a pista no jogo (tela da leaderboard), cole o replay e gere.
         Leaderboard: ${lb ? "✓" : "abra uma pista"} · sim: ${captured.init ? "✓" : "—"}
         ${this.mixinStatus !== "ok" ? "· <span class='err'>mixin: " + this.esc(this.mixinStatus) + "</span>" : ""}
-        · sem áudio · nada vai ao leaderboard</div>
+        · com áudio do jogo · nada vai ao leaderboard</div>
       ${msg ? `<div class="err">${this.esc(msg)}</div>` : ""}
       <textarea id="vm-main" rows="3" placeholder="replay code principal (BF)">${this.esc(test.mainCode || "")}</textarea>
       <div class="row">
@@ -991,6 +1300,13 @@ class VidMod extends PolyMod {
       }
 
       const frameMs = 1000 / fps;
+      let audioRec = null;
+      if (encoder.exact) {
+        audioRec = await startAudioCapture();
+        if (!audioRec) this.status("Áudio do jogo não capturável neste bundle — gerando sem áudio (ctxs=" +
+          audioTap.ctxs.length + " estado=" + audioTap.ctxs.map((c) => c.state).join(",") + " ready=" +
+          [...audioTap.perCtx.values()].map((r) => r.ready ? (r.fallback || "worklet") : String(r.error).slice(0, 60)).join("|") + ")");
+      }
       let blackChecked = false;
       const recT0 = realNow();
       for (let i = 0; i < totalFrames; i++) {
@@ -1014,6 +1330,8 @@ class VidMod extends PolyMod {
           }
         }
         encoder.encode(comp, i, i % (fps * 2) === 0);
+        if (audioRec) await audioStep(frameMs,
+          audioTap.startFrame + Math.round((i + 1) * frameMs * audioTap.ctx.sampleRate / 1000));
         while (encoder.queue > 8) await sleepReal(2);
         if (!encoder.exact) {
           // MediaRecorder: segura o ritmo p/ aproximar o fps pedido
@@ -1028,7 +1346,23 @@ class VidMod extends PolyMod {
         await sleepReal(0); // cede p/ encoder/UI
       }
       this.status("Finalizando arquivo…");
-      const blob = await encoder.finish();
+      let audioInfo = null, audioEncoded = null;
+      if (audioRec) {
+        const pcm = stopAudioCapture(totalFrames * frameMs);
+        audioRec = null;
+        if (pcm) {
+          audioInfo = { peak: pcm.peak, placed: pcm.placed,
+            totalSamples: pcm.totalSamples, sampleRate: pcm.sampleRate };
+          if (pcm.peak > 0.001) {
+            this.status("Codificando áudio do jogo…");
+            audioEncoded = await encodeAudio(pcm, encoder.kind);
+            if (audioEncoded) audioInfo.codec = audioEncoded.codec;
+          } else {
+            this.status("Áudio capturado veio mudo — vídeo sem trilha de áudio");
+          }
+        }
+      }
+      const blob = await encoder.finish(audioEncoded);
       const ext = encoder.kind === "mp4" ? "mp4" : "webm";
       const filename = `polytrack_${fmtTime(finishMs).replace(":", "m").replace(".", "s")}_${fps}fps.${ext}`;
       const genMs = realNow() - tGen0;
@@ -1036,12 +1370,13 @@ class VidMod extends PolyMod {
         blob, filename, frames: totalFrames, fps, width: W, height: H,
         finishMs, codec: encoder.codec, exact: encoder.exact,
         msPerFrame: genMs / totalFrames, genMs,
-        gameCanvas: [gameCanvas.width, gameCanvas.height],
+        gameCanvas: [gameCanvas.width, gameCanvas.height], audio: audioInfo,
       };
       this.status(`Pronto: ${totalFrames} frames ${W}x${H}@${fps} (${encoder.codec}${encoder.exact ? ", fps exato" : ", MediaRecorder"}) · ${(genMs / totalFrames).toFixed(0)}ms/frame`);
       this.showDownload();
       return window.__vidmodResult;
     } finally {
+      if (audioTap.capturing) { try { stopAudioCapture(0); } catch (e) {} }
       workerCmd("resume");
       resumeClock();
     }
